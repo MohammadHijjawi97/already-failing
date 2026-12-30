@@ -10,7 +10,7 @@ def sh(d, *a): return subprocess.run(a, cwd=d, check=True, capture_output=True, 
 def project(tmp_path):
     d = tmp_path / 'p'; d.mkdir(); (d / 'calc.py').write_text('def add(a, b): return a + b\ndef div(a, b): return a // b\n')
     (d / 'test_calc.py').write_text('from calc import add, div\ndef test_add(): assert add(1, 2) == 3\ndef test_div(): assert div(1, 2) == 0.5\n')
-    sh(d, 'git', 'init', '-q'); sh(d, 'git', 'add', '-A'); sh(d, 'git', 'commit', '-qm', 'start'); return d
+    sh(d, 'git', 'init', '-q', '-b', 'main'); sh(d, 'git', 'add', '-A'); sh(d, 'git', 'commit', '-qm', 'start'); return d
 
 
 def ask(d, test, *opt, env=None):
@@ -33,6 +33,20 @@ def test_committed_change_needs_base(project):
     assert ask(project, 'test_calc.py::test_add', '--base', 'HEAD~1')[0] == 1
 
 
+def test_nothing_changed_is_no_alibi(project):
+    """The agent has committed its change. Both sides would hold it and fail the same way."""
+    (project / 'calc.py').write_text('def add(a, b): return a - b\ndef div(a, b): return a // b\n'); sh(project, 'git', 'commit', '-qam', 'break')
+    c, o = ask(project, 'test_calc.py::test_add'); assert c == 2 and '--base' in o
+
+
+def test_commits_on_a_branch_are_no_alibi(project):
+    sh(project, 'git', 'checkout', '-qb', 'agent'); (project / 'calc.py').write_text('def add(a, b): return a - b\ndef div(a, b): return a // b\n'); sh(project, 'git', 'commit', '-qam', 'break')
+    (project / 'notes.txt').write_text('later')
+    c, o = ask(project, 'test_calc.py::test_add'); assert c == 2 and '1 commit(s) of its own' in o
+    assert ask(project, 'test_calc.py::test_add', '--base', 'main')[0] == 1
+    assert ask(project, 'test_calc.py::test_div', '--base', 'main')[0] == 0
+
+
 def test_same_test_other_error(project):
     (project / 'calc.py').write_text('def add(a, b): return a + b\ndef div(a, b): raise ValueError("new")\n')
     c, o = ask(project, 'test_calc.py::test_div'); assert c == 2 and 'not with the same error' in o
@@ -51,20 +65,20 @@ def test_missing_ignored_files_are_no_alibi(project):
 
 
 def test_no_error_line_cannot_tell(project):
-    (project / 'run_tests.py').write_text('raise SystemExit(1)\n'); sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner')
+    (project / 'run_tests.py').write_text('raise SystemExit(1)\n'); sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner'); (project / 'calc.py').write_text('x = 1\n')
     assert run_script(project)[0] == 2
 
 
 def test_flaky_cannot_tell(project, tmp_path):
     n = tmp_path / 'n'; n.write_text('0')
     (project / 'run_tests.py').write_text(f'import pathlib\np = pathlib.Path({str(n)!r}); i = int(p.read_text()); p.write_text(str(i + 1))\nassert i % 2, "Error: sometimes"\n')
-    sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner'); c, o = run_script(project); assert c == 2 and 'flaky' in o
+    sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner'); (project / 'calc.py').write_text('x = 1\n'); c, o = run_script(project); assert c == 2 and 'flaky' in o
 
 
 def test_same_error_in_another_folder(project):
     """The folder of the original checkout is part of the message, and that alone is not a different error."""
     (project / 'run_tests.py').write_text('import pathlib\nraise ValueError(f"bad file {pathlib.Path(__file__).resolve().parent}")\n')
-    sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner'); assert run_script(project)[0] == 0
+    sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner'); (project / 'calc.py').write_text('x = 1\n'); assert run_script(project)[0] == 0
 
 
 def test_new_test_cannot_tell(project):

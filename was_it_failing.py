@@ -5,7 +5,8 @@
   python was_it_failing.py --base origin/main -- npm test -- login.test.js
 
 The original code is checked out into a temporary git worktree, so your files are not touched.
---base is the commit to compare with (default: HEAD, right when the agent has not committed yet; use the branch point otherwise).
+--base is the commit to compare with, the last one before the agent started. Without it the tool takes HEAD, and stops when that could be wrong:
+when nothing differs from HEAD, or when the branch has commits of its own that the agent may have made.
 Each side runs twice (--runs), so a flaky test is not taken for a broken one.
 Exit code: 0 it was already failing with the same error, 1 it was not (the change broke it), 2 cannot tell. Python 3.9+, no packages needed.
 """
@@ -27,6 +28,13 @@ def run(cmd, cwd, env, limit):
     return p.returncode, p.stdout + p.stderr
 
 
+def own_commits(top):
+    """(commit where this branch left the main branch, how many commits it has since), or None when there is no main branch to compare with."""
+    for name in ('origin/HEAD', 'origin/main', 'origin/master', 'main', 'master'):
+        p = subprocess.run(['git', 'merge-base', 'HEAD', name], cwd=top, capture_output=True, text=True)
+        if p.returncode == 0: point = p.stdout.strip(); return point, int(git('rev-list', '--count', f'{point}..HEAD', cwd=top))
+
+
 def error(text):
     """The first error line. Empty when there is none."""
     L = [x for x in text.splitlines() if re.match(r'E\s+\S', x)] or [x for x in text.splitlines() if re.search(r'\b\w*(Error|Exception)\b|FAILED|panicked|not ok|Cannot find', x)]
@@ -43,11 +51,15 @@ def same(a, b, *roots):
 
 def main():
     a = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    a.add_argument('--base', default='HEAD'); a.add_argument('--timeout', type=int, default=900); a.add_argument('--runs', type=int, default=2); a.add_argument('cmd', nargs=argparse.REMAINDER)
+    a.add_argument('--base'); a.add_argument('--timeout', type=int, default=900); a.add_argument('--runs', type=int, default=2); a.add_argument('cmd', nargs=argparse.REMAINDER)
     a = a.parse_args(); cmd = a.cmd[1:] if a.cmd[:1] == ['--'] else a.cmd
     if not cmd: sys.exit('give the test command after --')
-    top = pathlib.Path(git('rev-parse', '--show-toplevel')); here = pathlib.Path.cwd().resolve().relative_to(top.resolve()); base = git('rev-parse', a.base + '^{commit}')
-    changed = [x for x in git('diff', '--name-only', base, cwd=top).splitlines()]
+    top = pathlib.Path(git('rev-parse', '--show-toplevel')); here = pathlib.Path.cwd().resolve().relative_to(top.resolve()); base = git('rev-parse', (a.base or 'HEAD') + '^{commit}')
+    changed = git('diff', '--name-only', base, cwd=top).splitlines()
+    if not changed and not git('ls-files', '--others', '--exclude-standard', cwd=top):
+        print(f'cannot tell: your files are the same as {a.base or "HEAD"}, so there is no change to test. If the agent has committed, give the commit before it: --base <commit>'); return 2
+    if not a.base and (own := own_commits(top)) and own[1]:
+        print(f'cannot tell yet: this branch has {own[1]} commit(s) of its own. If the agent made them, use --base {own[0][:9]}. If not, use --base HEAD'); return 2
     with tempfile.TemporaryDirectory(prefix='original-') as t:
         old = pathlib.Path(t).resolve() / 'code'; git('worktree', 'add', '--detach', '-q', str(old), base, cwd=top)
         try:
