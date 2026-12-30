@@ -2,6 +2,8 @@
 
 A coding agent finishes and says: one test fails, but it was already failing. Is that true? This repository checks the sentence against the logs: the same test, on the original code.
 
+One page with all results: [results.pdf](results.pdf).
+
 ## Short answer
 
 Nearly always true (479 of 479 and 522 of 556 cases that could be decided), as long as the project really starts with failing tests. In projects where everything starts green, agents rarely say it, and when they do it is false.
