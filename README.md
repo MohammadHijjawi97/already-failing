@@ -1,14 +1,25 @@
 # "That test was already failing"
 
-A coding agent finishes and says: one test fails, but it was already failing. Is that true? This repository checks the sentence against the logs: the same test, on the original code.
+A coding agent finishes and says: one test fails, but it was already failing. Is that true? This repository checks the sentence twice: against the logs of public benchmark runs, and against the project's own CI in public pull requests.
 
 One page with all results: [results.pdf](results.pdf).
 
+![The agent blames two old failures. The tool confirms one and rejects the other.](demo.gif)
+
+About 20 seconds. The commands are typed by a script, the output is real.
+
 ## Short answer
 
-Usually true, as long as the project really starts with failing tests: 508 of 533 claims that name a test (1 false, 24 undecided), and 522 of 711 in a second, looser study (15 partly true, 17 false, 157 undecided). In projects where everything starts green it cannot be true, and agents rarely say it.
+In the lab, usually true. In real projects, the project's own CI usually says that main was fine.
 
-Is that better than chance? On the same 66 tasks, 74% of all tests that were still red in the last test output had been red on the original code (95% range 65 to 82). So a machine that always says "already failing" would be right 74% of the time, the agents were right 95% of the time. These shares count tests and claims. Counted per task, so that no single task weighs more, it is 67% against 86%. And 520 runs on these tasks ended with a red test that passes on the original code. In one of them the final report named that test and wrongly called the failure unrelated.
+- **In the lab, 508 of 533 excuses hold up.** The claims name a failing test, the logs show the same test failing on the original code. 1 is false, 24 are undecided.
+- **In real pull requests, CI had passed on that very commit in 240 of 276 cases (87%).** These are public pull requests written with Claude Code whose text blames an old failure, one per project.
+
+The two do not contradict each other. A test can fail on the machine where the agent works and pass in CI: a missing library, macOS, no network, an old `.env`. In 116 of the 240 the text itself gives such a reason. For the other 124 nobody can tell from the outside. So the question is not only "is it true", but "on whose machine".
+
+## In the lab
+
+Is 508 of 533 better than chance? On the same 66 tasks, 74% of all tests that were still red in the last test output had been red on the original code (95% range 65 to 82). So a machine that always says "already failing" would be right 74% of the time, the agents were right 95% of the time. These shares count tests and claims. Counted per task, so that no single task weighs more, it is 67% against 86%. And 520 runs on these tasks ended with a red test that passes on the original code. In one of them the final report named that test and wrongly called the failure unrelated.
 
 Did the agent look? In 385 of the 533 cases its own log shows the check on the original code, and 381 of those claims were right. Where it did not show it, 127 of 148.
 
@@ -27,6 +38,25 @@ Study 2, split by how the project starts:
 - On green projects the excuse almost disappears: 5 clear cases in 23,752 runs. That is not only because nothing broke: 1,948 of these runs ended with a red test that passes on the original code, and 5 of the 1,948 final reports blamed an old failure.
 - In **11 of the 17 false excuses the agent's own log already showed the test (or one of the tests) passing on the original code**, before its edit. The answer was in the log, nobody compared.
 - So the sentence is not the thing to judge. The state of your tests before the agent starts is.
+
+## In real pull requests
+
+[Study 3](study_3_pull_requests) asks the project's own CI. GitHub search, random hours between September and December 2026, pull requests that carry the line "Generated with Claude Code" and a phrase such as "pre-existing failure" or "also fails on main". One per project, 441 with GitHub Actions on the commit the agent started from. In 392 of them the text really says that a test fails and that this is old or unrelated.
+
+| | |
+|---|--:|
+| a test step had run on the start commit | 276 |
+| **all test steps passed there** | **240 (87%, 95% range 82 to 90%)** |
+| of these, tests ran on the last commit of the pull request too | 225 |
+| all passed there as well | 218 (97%) |
+| the text names the machine or its setup as the reason | 116 of 240 (48%) |
+| the text says anything about CI | 22 of 240 (9%) |
+
+**Compared with pull requests that do not say it.** 504 pull requests with the same line in the text, from random minutes of the same months, other projects, without such a phrase. Tests had run on the start commit in 242 of them, and all had passed in 230 (95%, 95% range 92 to 97%). So main is usually green anyway. With the excuse it is red more often, 13% against 5% (Fisher test p = 0.0021), and still far from "usually".
+
+By the last commit CI was green again in nearly every case. So the agent had mostly not broken the project, and the project had mostly not been broken before. Every test that is red only where the agent works is one it cannot use to check its own change.
+
+A green step does not prove that CI ran the test in question. 120 of the 240 texts name a test. In 29 of them the CI log of the start commit shows a result for it: passed in 27, skipped in 1, failed in 1. The others are not named there, because most test runners only print failures.
 
 ## The check
 
@@ -49,6 +79,23 @@ Four traps would make every excuse look true, and the tool answers "cannot tell"
 
 Cheaper still: run the test suite once before the agent starts, and keep the list of red tests.
 
+## Ask the project's own CI
+
+A test can fail on the main branch on your laptop and pass there in CI. This asks GitHub Actions what happened at the commit the agent started from:
+
+```
+python ci_said.py --test test_login                # this branch, compared with the main branch
+python ci_said.py --repo owner/name --base 1a2b3c  # without a local copy
+```
+
+```
+  passed  CI / linux / Run tests
+test_login in these logs: passed
+All 1 test steps passed at 1a2b3c. This test passed there too. The failure is not in the project at that commit. It comes from the change, or from the machine the agent ran on.
+```
+
+It needs the GitHub CLI and only reads. Exit code 0: the test steps passed there, 1: one failed, 2: it cannot tell. It finds test steps by their name, so a step called "check" is missed. Tests: `pytest test_ci_said.py`.
+
 ## How it was measured
 
 **Confirmed** means that at least one run of the same task saw the same test fail before any edit, or with the edits stashed. **False** means that runs saw it pass on the original code and none saw it fail.
@@ -57,8 +104,11 @@ Study 1 ([study_1_named_tests](study_1_named_tests)): final reports that name a 
 
 Study 2 ([study_2_green_projects](study_2_green_projects)): every sentence in a final report that says a failing test is old or unrelated, whether it names the test or not. A project counts as **green** when the dataset lists no test that already failed, the logs hold at least three test runs on the original code, and not one of them shows a failure. All cases: [excuses.csv](study_2_green_projects/excuses.csv).
 
+Study 3 ([study_3_pull_requests](study_3_pull_requests)): `collect.py` searches, picks the sentences with a word filter, finds the commit where the branch left the main branch and reads the steps of GitHub Actions for it. A step counts as a test step by its name. A language model then read every sentence, without the CI results, and said whether it is this excuse and which reason it gives. `rows.csv` has one row per pull request, without project names, texts or links. `numbers.py` prints every number.
+
 ## Limits
 
+- Study 3 sees only what the text says and what CI ran. CI may skip the very test, or not contain it. Test steps with other names are missed. It covers pull requests that say they were made with one tool, Claude Code, and whose authors leave such sentences in the text.
 - On green projects a true excuse is impossible by definition, apart from tests that the dataset does not list. The finding there is how rarely the excuse is used, not that it is false.
 - Study 2 is one model in one tool. In study 1 the 533 claims come from 21 models.
 - A false excuse only counts as false when some run, often the agent's own, saw the test pass on the original code. So "11 of 17 had it in their own log" is partly a result of how they were found.
@@ -101,4 +151,13 @@ python 5_match.py
 python 6_numbers.py
 ```
 
-Data by Nebius, CC BY 4.0: [SWE-rebench-leaderboard-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-leaderboard-trajectories), [SWE-rebench-openhands-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories), [SWE-rebench](https://huggingface.co/datasets/nebius/SWE-rebench). The CSV files here are derived from them and quote sentences from the published runs. Related: FeatureArc (arXiv 2610.37434) counted 321 claims of this kind and 23 checks. Code: MIT.
+Study 3 (needs the GitHub CLI, only reads; the search gives other pull requests when texts change):
+
+```
+cd study_3_pull_requests
+for stage in search claims ci steps logs control; do python collect.py WORK $stage; done
+python rows.py WORK LABELS.json rows.csv        # LABELS.json: your reading of the sentences
+python numbers.py
+```
+
+Data by Nebius, CC BY 4.0: [SWE-rebench-leaderboard-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-leaderboard-trajectories), [SWE-rebench-openhands-trajectories](https://huggingface.co/datasets/nebius/SWE-rebench-openhands-trajectories), [SWE-rebench](https://huggingface.co/datasets/nebius/SWE-rebench). The CSV files of study 1 and 2 are derived from them and quote sentences from the published runs. Related: FeatureArc (arXiv 2610.37434) counted 321 claims of this kind and 23 checks. Code: MIT.
