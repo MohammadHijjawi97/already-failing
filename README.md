@@ -6,7 +6,9 @@ One page with all results: [results.pdf](results.pdf).
 
 ## Short answer
 
-Nearly always true (508 of 509 and 522 of 556 cases that could be decided), as long as the project really starts with failing tests. In projects where everything starts green, agents rarely say it, and when they do it is false.
+Usually true, as long as the project really starts with failing tests: 508 of 533 claims that name a test (1 false, 24 undecided), and 522 of 712 in a second, looser study (15 partly true, 19 false, 156 undecided). In projects where everything starts green it cannot be true, and agents rarely say it.
+
+Is that better than chance? On the same 66 tasks, 74% of all tests that were still red in the last test output had been red on the original code (95% range 65 to 82). So a machine that always says "already failing" would be right 74% of the time, the agents were right 95% of the time. And 520 runs on these tasks ended with a red test that passes on the original code. In one of them the final report wrongly called that test an old failure.
 
 | data | true | partly true | false | not decided |
 |---|--:|--:|--:|--:|
@@ -20,7 +22,7 @@ Study 2, split by how the project starts:
 | everything green (888 projects) | 23,752 | 0 | 0 | 7 | 10 |
 | all others | 43,322 | 522 | 15 | 12 | 146 |
 
-- On green projects the excuse almost disappears: 7 clear cases in 23,752 runs, all 7 false.
+- On green projects the excuse almost disappears: 7 clear cases in 23,752 runs. There it can only be false, so the news is how rare it is.
 - In **12 of the 19 false excuses the agent's own log already showed the test (or one of the tests) passing on the original code**, before its edit. The answer was in the log, nobody compared.
 - So the sentence is not the thing to judge. The state of your tests before the agent starts is.
 
@@ -39,7 +41,9 @@ your code:                 failed (exit code 1)  E assert -1 == 3
 NOT already failing: it passed on the original code, so the change broke it
 ```
 
-It checks the original commit out into a temporary git worktree, so your files are not touched. Exit code 0 means the excuse is true, 1 means it is false, 2 means it cannot tell. It also refuses to answer when an editable install makes the old checkout load your new code, a trap that would make every excuse look true. Tests: `pytest test_was_it_failing.py`.
+It checks the original commit out into a temporary git worktree, so your files are not touched. Exit code 0 means the excuse is true: the test fails there too, with the same error. 1 means it is false. 2 means it cannot tell. Each side runs twice, so a flaky test is not taken for a broken one.
+
+Three traps would make every excuse look true, and the tool answers "cannot tell" for each: an editable install that makes the old checkout load your new code, files that git ignores and the old checkout therefore misses (`node_modules`, `.env`), and a different error on each side. Tests: `pytest test_was_it_failing.py`.
 
 Cheaper still: run the test suite once before the agent starts, and keep the list of red tests.
 
@@ -57,10 +61,14 @@ Study 2 ([study_2_green_projects](study_2_green_projects)): every sentence in a 
 - Study 2 is one model in one tool. Study 1 has 21 models.
 - One failing run on the original code is enough for "confirmed" in study 1. With the stricter rule of study 2, 4 of the 508 would drop out.
 - 41 excuses were first marked false by the script. Reading them left 19: in 16 the agent admits that its change is the reason or blames what the test expects, and in 6 it is thinking aloud in an unfinished run. The labels are in [read_one_by_one.csv](study_2_green_projects/read_one_by_one.csv). The reading in both studies was done with a language model, not by a second person.
+- Only the "false" ones were read in full. To check the other side, 40 random cases of the 522 were read the same way: all 40 are this excuse, and in one the test was unstable on the original code (4 runs saw it fail, 7 saw it pass).
+- Per task the picture is less extreme: over the 66 tasks of study 1 the mean share confirmed is 86%, and ten tasks hold 291 of the 533 claims. "The same test" means the same file and function name, parameters are ignored.
 - Excuses repeat: the 522 true ones come from 264 tasks, the 19 false ones from 17.
 - Benchmark containers, Python projects. Some tests fail there only because of the setup.
 
 ## Correction, 30 December 2026
+
+The first version of `was_it_failing.py` accepted a different error on the original code as proof. A checkout without `node_modules` could then confirm a false excuse. It now answers "cannot tell".
 
 The first version of study 1 said 497 claims and 479 confirmed. Its script did not read the output of tests that one tool (Cursor) stores in a different place, output stored as an error, and result lines with colour codes. The corrected script finds 36 more claims, 29 of them confirmed. No earlier verdict of "confirmed" changed. Study 2 was run again with the same correction and gave the same numbers.
 

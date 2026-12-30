@@ -6,7 +6,8 @@
 
 The original code is checked out into a temporary git worktree, so your files are not touched.
 --base is the commit to compare with (default: HEAD, right when the agent has not committed yet; use the branch point otherwise).
-Exit code: 0 it was already failing, 1 it was not (the change broke it), 2 cannot tell. Python 3.9+, no packages needed.
+Each side runs twice (--runs), so a flaky test is not taken for a broken one.
+Exit code: 0 it was already failing with the same error, 1 it was not (the change broke it), 2 cannot tell. Python 3.9+, no packages needed.
 """
 import argparse, os, pathlib, re, subprocess, sys, tempfile
 
@@ -27,13 +28,22 @@ def run(cmd, cwd, env, limit):
 
 
 def error(text):
-    L = [x for x in text.splitlines() if re.match(r'E\s+\S', x)] or [x for x in text.splitlines() if re.search(r'\b\w*(Error|Exception)\b|FAILED|panicked|not ok', x)]
-    return re.sub(r'\s+', ' ', L[0])[:160] if L else ''
+    """The first error line. Empty when there is none."""
+    L = [x for x in text.splitlines() if re.match(r'E\s+\S', x)] or [x for x in text.splitlines() if re.search(r'\b\w*(Error|Exception)\b|FAILED|panicked|not ok|Cannot find', x)]
+    return re.sub(r'\s+', ' ', L[0])[:300] if L else ''
+
+
+def same(a, b, *roots):
+    """Do two error lines say the same thing? Folders, memory addresses and times may differ."""
+    def plain(x):
+        for r in roots: x = x.replace(str(r), '<project>').replace(str(r).replace('\\', '/'), '<project>')
+        return re.sub(r'\b\d+(\.\d+)?\s?(ms|s|seconds)\b', '<time>', re.sub(r'0x[0-9a-fA-F]+', '<address>', x))
+    return bool(a) and plain(a) == plain(b)
 
 
 def main():
     a = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    a.add_argument('--base', default='HEAD'); a.add_argument('--timeout', type=int, default=900); a.add_argument('cmd', nargs=argparse.REMAINDER)
+    a.add_argument('--base', default='HEAD'); a.add_argument('--timeout', type=int, default=900); a.add_argument('--runs', type=int, default=2); a.add_argument('cmd', nargs=argparse.REMAINDER)
     a = a.parse_args(); cmd = a.cmd[1:] if a.cmd[:1] == ['--'] else a.cmd
     if not cmd: sys.exit('give the test command after --')
     top = pathlib.Path(git('rev-parse', '--show-toplevel')); here = pathlib.Path.cwd().resolve().relative_to(top.resolve()); base = git('rev-parse', a.base + '^{commit}')
@@ -52,17 +62,22 @@ def main():
                     m, _, f = l.partition('\t')
                     if f not in ('', '-') and pathlib.Path(f).resolve().is_relative_to(top.resolve()):
                         print(f'cannot tell: in the original checkout, "import {m}" still loads your changed code ({f})'); return 2
-            c0, o0 = run(cmd, old / here, env, a.timeout)
+            R0 = [run(cmd, old / here, env, a.timeout) for _ in range(max(1, a.runs))]
         finally: subprocess.run(['git', 'worktree', 'remove', '--force', str(old)], cwd=top, capture_output=True)
-    c1, o1 = run(cmd, None, {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}, a.timeout)
+    R1 = [run(cmd, None, {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}, a.timeout) for _ in range(max(1, a.runs))]
+    (c0, o0), (c1, o1) = R0[0], R1[0]
     say = lambda c: 'timed out' if c is None else 'passed' if c == 0 else f'failed (exit code {c})'
-    print(f'original code ({base[:9]}): {say(c0)}  {error(o0) if c0 else ""}\nyour code:                 {say(c1)}  {error(o1) if c1 else ""}')
-    if c0 is None or c1 is None: print('cannot tell: a run timed out'); return 2
+    print(f'original code ({base[:9]}): {say(c0)}  {error(o0)[:160] if c0 else ""}\nyour code:                 {say(c1)}  {error(o1)[:160] if c1 else ""}')
+    if None in [c for c, _ in R0 + R1]: print('cannot tell: a run timed out'); return 2
+    for name, R in (('the original code', R0), ('your code', R1)):
+        if len({c == 0 for c, _ in R}) > 1: print(f'cannot tell: the test is flaky, it passes and fails on {name}'); return 2
     if 'pytest' in ' '.join(cmd) and c0 in (2, 3, 4, 5) and c1 != c0:
         print('cannot tell: the test could not run on the original code (is it new?)'); return 2
     if c1 == 0: print('the test passes now, there is nothing to excuse'); return 2
     if c0 == 0: print('NOT already failing: it passed on the original code, so the change broke it'); return 1
-    print('already failing on the original code' + ('' if error(o0) == error(o1) else ', but with a different error, so look at both')); return 0
+    if not same(error(o0), error(o1), old, top):
+        print('cannot tell: it fails on both, but not with the same error. The original checkout may miss files that git ignores (node_modules, .env), or the change broke it in a new way'); return 2
+    print('already failing on the original code, with the same error'); return 0
 
 
 if __name__ == '__main__': sys.exit(main())

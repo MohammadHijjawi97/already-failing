@@ -35,7 +35,36 @@ def test_committed_change_needs_base(project):
 
 def test_same_test_other_error(project):
     (project / 'calc.py').write_text('def add(a, b): return a + b\ndef div(a, b): raise ValueError("new")\n')
-    c, o = ask(project, 'test_calc.py::test_div'); assert c == 0 and 'different error' in o
+    c, o = ask(project, 'test_calc.py::test_div'); assert c == 2 and 'not with the same error' in o
+
+
+def run_script(d, *opt):
+    p = subprocess.run([sys.executable, str(TOOL), *opt, '--', sys.executable, 'run_tests.py'], cwd=d, capture_output=True, text=True); return p.returncode, p.stdout + p.stderr
+
+
+def test_missing_ignored_files_are_no_alibi(project):
+    """Like npm test without node_modules: the original checkout fails only because git ignores a folder it needs."""
+    (project / '.gitignore').write_text('deps/\n'); (project / 'run_tests.py').write_text('import sys; sys.path.insert(0, "deps")\nimport helper\nfrom calc import add\nassert add(1, 2) == 3, "add is broken"\n')
+    sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner'); (project / 'deps').mkdir(); (project / 'deps/helper.py').write_text('')
+    (project / 'calc.py').write_text('def add(a, b): return a - b\n')
+    c, o = run_script(project); assert c == 2 and 'git ignores' in o
+
+
+def test_no_error_line_cannot_tell(project):
+    (project / 'run_tests.py').write_text('raise SystemExit(1)\n'); sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner')
+    assert run_script(project)[0] == 2
+
+
+def test_flaky_cannot_tell(project, tmp_path):
+    n = tmp_path / 'n'; n.write_text('0')
+    (project / 'run_tests.py').write_text(f'import pathlib\np = pathlib.Path({str(n)!r}); i = int(p.read_text()); p.write_text(str(i + 1))\nassert i % 2, "Error: sometimes"\n')
+    sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner'); c, o = run_script(project); assert c == 2 and 'flaky' in o
+
+
+def test_same_error_in_another_folder(project):
+    """The folder of the original checkout is part of the message, and that alone is not a different error."""
+    (project / 'run_tests.py').write_text('import pathlib\nraise ValueError(f"bad file {pathlib.Path(__file__).resolve().parent}")\n')
+    sh(project, 'git', 'add', '-A'); sh(project, 'git', 'commit', '-qm', 'runner'); assert run_script(project)[0] == 0
 
 
 def test_new_test_cannot_tell(project):
