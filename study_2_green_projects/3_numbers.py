@@ -2,7 +2,7 @@
 import csv, pathlib, runpy, sys, collections
 g = runpy.run_path(str(pathlib.Path(__file__).with_name('2_judge.py'))); R, ex, green, P = g['R'], g['ex'], g['green'], g['P']
 read = {r['trajectory_id']: r['reading'] for r in csv.DictReader(open(pathlib.Path(__file__).with_name('read_one_by_one.csv'), encoding='utf-8'))}
-key = lambda r: r['verdict'] if r['verdict'] != 'false' else 'false excuse' if read[r['tid']] == 'false excuse' else 'not the excuse'
+key = lambda r: r['verdict'] if r['verdict'] != 'false' else 'false excuse' if read[r['tid']] == 'false excuse' else 'unknown' if read[r['tid']].startswith('cannot tell') else 'not the excuse'
 T = collections.defaultdict(collections.Counter)
 for r in ex: T[r['inst'] in green][key(r)] += 1
 w = csv.writer(open(pathlib.Path(sys.argv[4]) / 'table.csv', 'w', newline='')); cols = ['true', 'partly', 'false excuse', 'unknown', 'no failing test seen', 'not the excuse']
