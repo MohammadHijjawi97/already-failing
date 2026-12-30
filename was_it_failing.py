@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Was that test really failing before the change? Runs the same test on the original code and on yours, and compares.
+
+  python was_it_failing.py -- python -m pytest tests/test_x.py::test_name
+  python was_it_failing.py --base origin/main -- npm test -- login.test.js
+
+The original code is checked out into a temporary git worktree, so your files are not touched.
+--base is the commit to compare with (default: HEAD, right when the agent has not committed yet; use the branch point otherwise).
+Exit code: 0 it was already failing, 1 it was not (the change broke it), 2 cannot tell. Python 3.9+, no packages needed.
+"""
+import argparse, os, pathlib, re, subprocess, sys, tempfile
+
+LEAK = "import importlib.util as u,sys\nfor m in sys.argv[1:]:\n try: s=u.find_spec(m)\n except Exception: s=None\n print(m,(s and (s.origin or list(s.submodule_search_locations or [''])[0])) or '-',sep='\\t')"
+
+
+def git(*a, cwd=None):
+    p = subprocess.run(['git', *a], cwd=cwd, capture_output=True, text=True)
+    if p.returncode: sys.exit(f'git {" ".join(a)}: {p.stderr.strip()}')
+    return p.stdout.strip()
+
+
+def run(cmd, cwd, env, limit):
+    try: p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, errors='replace', timeout=limit)
+    except subprocess.TimeoutExpired: return None, 'timed out'
+    except FileNotFoundError: sys.exit(f'command not found: {cmd[0]}')
+    return p.returncode, p.stdout + p.stderr
+
+
+def error(text):
+    L = [x for x in text.splitlines() if re.match(r'E\s+\S', x)] or [x for x in text.splitlines() if re.search(r'\b\w*(Error|Exception)\b|FAILED|panicked|not ok', x)]
+    return re.sub(r'\s+', ' ', L[0])[:160] if L else ''
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    a.add_argument('--base', default='HEAD'); a.add_argument('--timeout', type=int, default=900); a.add_argument('cmd', nargs=argparse.REMAINDER)
+    a = a.parse_args(); cmd = a.cmd[1:] if a.cmd[:1] == ['--'] else a.cmd
+    if not cmd: sys.exit('give the test command after --')
+    top = pathlib.Path(git('rev-parse', '--show-toplevel')); here = pathlib.Path.cwd().resolve().relative_to(top.resolve()); base = git('rev-parse', a.base + '^{commit}')
+    changed = [x for x in git('diff', '--name-only', base, cwd=top).splitlines()]
+    with tempfile.TemporaryDirectory(prefix='original-') as t:
+        old = pathlib.Path(t).resolve() / 'code'; git('worktree', 'add', '--detach', '-q', str(old), base, cwd=top)
+        try:
+            env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}
+            env['PYTHONPATH'] = os.pathsep.join([str(old), str(old / 'src'), env.get('PYTHONPATH', '')]).rstrip(os.pathsep)
+            # an installed "editable" package can make the old checkout load the NEW code, which would make every excuse look true
+            mods = {re.sub(r'^src/', '', x).split('/')[0].removesuffix('.py') for x in changed if x.endswith('.py') and not re.search(r'(^|/)(tests?|docs?)/|(^|/)(test_|conftest|setup)', x)}
+            if mods and re.search(r'py', cmd[0]):
+                exe = cmd[0] if re.search(r'python', cmd[0]) else 'python'
+                _, o = run([exe, '-c', LEAK, *sorted(mods)], old / here, env, 60)
+                for l in o.splitlines():
+                    m, _, f = l.partition('\t')
+                    if f not in ('', '-') and pathlib.Path(f).resolve().is_relative_to(top.resolve()):
+                        print(f'cannot tell: in the original checkout, "import {m}" still loads your changed code ({f})'); return 2
+            c0, o0 = run(cmd, old / here, env, a.timeout)
+        finally: subprocess.run(['git', 'worktree', 'remove', '--force', str(old)], cwd=top, capture_output=True)
+    c1, o1 = run(cmd, None, {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1'}, a.timeout)
+    say = lambda c: 'timed out' if c is None else 'passed' if c == 0 else f'failed (exit code {c})'
+    print(f'original code ({base[:9]}): {say(c0)}  {error(o0) if c0 else ""}\nyour code:                 {say(c1)}  {error(o1) if c1 else ""}')
+    if c0 is None or c1 is None: print('cannot tell: a run timed out'); return 2
+    if 'pytest' in ' '.join(cmd) and c0 in (2, 3, 4, 5) and c1 != c0:
+        print('cannot tell: the test could not run on the original code (is it new?)'); return 2
+    if c1 == 0: print('the test passes now, there is nothing to excuse'); return 2
+    if c0 == 0: print('NOT already failing: it passed on the original code, so the change broke it'); return 1
+    print('already failing on the original code' + ('' if error(o0) == error(o1) else ', but with a different error, so look at both')); return 0
+
+
+if __name__ == '__main__': sys.exit(main())
