@@ -1,7 +1,7 @@
-"""Does the dismissed test fail with the same error on the original code? usage: cause.py DATA"""
+"""Does the dismissed test fail with the same error on the original code? usage: 7_same_error.py DATA"""
 import sys,json,re,pathlib,collections,csv,pyarrow.parquet as pq
 from concurrent.futures import ProcessPoolExecutor
-from extract import txt
+from reader import text
 CLAIMS=list(csv.DictReader(open('claims.csv',encoding='utf-8-sig')))
 B={x['tid']:x for x in json.load(open('base.json',encoding='utf-8'))}
 TASKS={c['task'] for c in CLAIMS}; TID={c['trajectory_id'] for c in CLAIMS}
@@ -13,13 +13,14 @@ def norm(m):
     return (t[1].split('.')[-1] if t else m.split(' ')[0][:30])
 def work(p):
     out=[]; f=pq.ParquetFile(p)
+    if 'trajectory' not in f.schema_arrow.names: return out
     ids=f.read(columns=['trajectory_id']).column(0).to_pylist()
     if not NEED&set(ids): return out
     for b in f.iter_batches(batch_size=16):
         for r in b.to_pylist():
             t=r['trajectory_id']
             if t not in NEED: continue
-            ev=json.loads(r['trajectory'])['events']; res={e.get('tool_call_id'):txt(e.get('content')) for e in ev if e['type']=='tool_result'}
+            ev=json.loads(r['trajectory'])['events']; res={e.get('tool_call_id'):text(e) for e in ev if e['type']=='tool_result'}
             for kind in('base','post'):
                 if kind=='post' and t not in TID: continue
                 for x in B[t][kind]:

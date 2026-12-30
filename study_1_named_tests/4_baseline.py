@@ -1,7 +1,7 @@
-"""Baseline test results seen in the logs before any edit (or inside git stash). usage: base.py DATA claims.json OUT"""
+"""Baseline test results seen in the logs before any edit (or inside git stash). usage: 4_baseline.py DATA claims.json base.json"""
 import sys,json,re,pathlib,collections,pyarrow.parquet as pq
 from concurrent.futures import ProcessPoolExecutor
-from extract import txt
+from reader import text
 O=json.load(open(sys.argv[2],encoding='utf-8')); INST={x['inst'] for x in O if x['lang']=='python'}
 WRITE=re.compile(r"(^|[\s;&|(])(edit|create|insert|str_replace\w*|apply_patch|patch)\s|sed\s+(-\w+\s+)*-i|perl\s+-\w*i|(^|[^<2&\d])>{1,2}\s*(?!/dev/null|&|/tmp|\s*/tmp)[\w./\"'$]|\btee\b|write_text|open\([^)]*['\"][wa]b?['\"]|git\s+(apply|am|cherry-pick|merge|rebase|reset|restore|checkout|revert)|\b(rm|mv|cp)\s+|pip\s+install|uv\s+(add|sync|pip)|\*\*\* (Begin|Update)",re.M)
 STASH=re.compile(r"git\s+stash(?!\s+(pop|apply|list|show|drop|clear))"); POP=re.compile(r"git\s+stash\s+(pop|apply)"); PT=re.compile(r"\b(pytest|py\.test|tox|unittest|nox|hatch)\b")
@@ -30,7 +30,7 @@ def work(p):
                 tool=str(e.get('tool')); inp=e.get('input') or {}; c=inp.get('command') if isinstance(inp,dict) else None
                 if tool.lower() in('edit','write','multiedit','notebookedit','apply_patch','str_replace_editor','replace','create'): clean=False; stash=False; continue
                 if not isinstance(c,str): continue
-                t=txt((res.get(e.get('tool_call_id')) or {}).get('content'))
+                t=text(res.get(e.get('tool_call_id')))
                 hs=STASH.search(c); hp=POP.search(c); pt=[m.start() for m in PT.finditer(c)]
                 state='clean' if clean else ('stash' if stash else 'post')
                 if hs:

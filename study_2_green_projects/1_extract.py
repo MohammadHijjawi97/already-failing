@@ -8,6 +8,7 @@ STASH = re.compile(r"git\s+stash(?!\s+(pop|apply|list|show|drop|clear))"); POP =
 WRITE = re.compile(r"sed\s+(-\w+\s+)*-i|perl\s+-\w*i|(^|[^<2&\d])>{1,2}\s*(?!/dev/null|&|/tmp|\s*/tmp)[\w./\"'$]|\btee\b|write_text|open\([^)]*['\"][wa]b?['\"]"
                    r"|git\s+(apply|am|cherry-pick|merge|rebase|reset|restore|checkout|revert)|\b(rm|mv|cp)\s+|pip\s+install|uv\s+(add|sync|pip)|(^|[\s;&|(])patch\s", re.M)
 R1 = re.compile(r"^(FAILED|ERROR)\s+(\S+?::\S+)", re.M); R2 = re.compile(r"^(\S+?::\S.*?)\s+(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", re.M)
+COLOUR = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|(?<![\w\])])\[(?:\d{1,3}(?:;\d{1,3})*)?m")   # with or without the escape character
 SUM = re.compile(r"\b(\d+) (passed|failed|errors?)\b"); LINE = re.compile(r"^=+ .*\b(?:passed|failed|errors?)\b.* in [\d.:]+.*$", re.M)
 
 
@@ -27,7 +28,7 @@ def work(a):
     for b in f.iter_batches(batch_size=32, row_groups=[g], columns=['trajectory_id', 'instance_id', 'repo', 'trajectory', 'exit_status', 'resolved']):
         for r in b.to_pylist():
             clean = True; stash = False; base = []; post = []; new = set(); last = ''; ownbase = set()
-            T = r['trajectory']; res = {m['tool_call_id']: m['content'] or '' for m in T if m['role'] == 'tool' and m.get('tool_call_id')}
+            T = r['trajectory']; res = {m['tool_call_id']: COLOUR.sub('', m['content'] or '') for m in T if m['role'] == 'tool' and m.get('tool_call_id')}
             for i, m in enumerate(T):
                 if m['role'] != 'assistant': continue
                 if (m['content'] or '').strip(): last = m['content']

@@ -6,11 +6,11 @@ One page with all results: [results.pdf](results.pdf).
 
 ## Short answer
 
-Nearly always true (479 of 479 and 522 of 556 cases that could be decided), as long as the project really starts with failing tests. In projects where everything starts green, agents rarely say it, and when they do it is false.
+Nearly always true (508 of 509 and 522 of 556 cases that could be decided), as long as the project really starts with failing tests. In projects where everything starts green, agents rarely say it, and when they do it is false.
 
-| data | true | partly true | false | cannot tell |
+| data | true | partly true | false | not decided |
 |---|--:|--:|--:|--:|
-| Study 1: 27,348 runs, 18 models, only reports that name the test | 479 | - | 0 | 18 |
+| Study 1: 27,348 runs, 21 models, only reports that name the test | 508 | - | 1 | 24 |
 | Study 2: 67,074 runs, one model (Qwen3-Coder-480B in OpenHands), 1,823 projects | 522 | 15 | 19 | 156 |
 
 Study 2, split by how the project starts:
@@ -47,17 +47,22 @@ Cheaper still: run the test suite once before the agent starts, and keep the lis
 
 **Confirmed** means that at least one run of the same task saw the same test fail before any edit, or with the edits stashed. **False** means that runs saw it pass on the original code and none saw it fail.
 
-Study 1 ([study_1_named_tests](study_1_named_tests)): final reports that name a failing test and say it is not the agent's fault. 497 claims from 489 runs, 63 Python tasks, 51 repositories. 479 confirmed (96%, 95% range 93 to 98, resampling by task), 330 of them in the agent's own log. 18 could not be decided. Where error messages could be compared (194), 192 had the same type of error.
+Study 1 ([study_1_named_tests](study_1_named_tests)): final reports that name a failing test and say it is not the agent's fault. 533 claims from 524 runs, 66 Python tasks, 54 repositories ([claims.csv](study_1_named_tests/claims.csv)). 508 confirmed (95%, 95% range 92 to 98, resampling by task), 381 of them in the agent's own log and 127 from other runs of the same task. Where error messages could be compared (213), 211 had the same type of error. The other 25 claims were read: 1 is false (the test passed on the original code in 18 runs, the agent's change broke it), 4 are not really this excuse, and 20 cannot be decided ([list](study_1_named_tests/read_one_by_one.csv)).
 
 Study 2 ([study_2_green_projects](study_2_green_projects)): every sentence in a final report that says a failing test is old or unrelated, whether it names the test or not. A project counts as **green** when the dataset lists no test that already failed, the logs hold at least three test runs on the original code, and not one of them shows a failure. All cases: [excuses.csv](study_2_green_projects/excuses.csv).
 
 ## Limits
 
 - On green projects a true excuse is impossible by definition, apart from tests that the dataset does not list. The finding there is how rarely the excuse is used, not that it is false.
-- Study 2 is one model in one tool. Study 1 has 18 models.
+- Study 2 is one model in one tool. Study 1 has 21 models.
+- One failing run on the original code is enough for "confirmed" in study 1. With the stricter rule of study 2, 4 of the 508 would drop out.
 - 41 excuses were first marked false by the script. Reading them left 19: in 16 the agent admits that its change is the reason or blames what the test expects, and in 6 it is thinking aloud in an unfinished run. The labels are in [read_one_by_one.csv](study_2_green_projects/read_one_by_one.csv). The reading in both studies was done with a language model, not by a second person.
 - Excuses repeat: the 522 true ones come from 264 tasks, the 19 false ones from 17.
 - Benchmark containers, Python projects. Some tests fail there only because of the setup.
+
+## Correction, 30 December 2026
+
+The first version of study 1 said 497 claims and 479 confirmed. Its script did not read the output of tests that one tool (Cursor) stores in a different place, output stored as an error, and result lines with colour codes. The corrected script finds 36 more claims, 29 of them confirmed. No earlier verdict of "confirmed" changed. Study 2 was run again with the same correction and gave the same numbers.
 
 ## Run it again
 

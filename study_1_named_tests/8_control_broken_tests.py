@@ -28,6 +28,7 @@ print('runs whose last test output has a newly broken test',len(C),'tasks',len({
 out=[]
 for p in sorted(pathlib.Path(sys.argv[1]).rglob('*.parquet')):
     f=pq.ParquetFile(p)
+    if 'trajectory' not in f.schema_arrow.names: continue
     ids=f.read(columns=['trajectory_id']).column(0).to_pylist()
     if not any(i in C for i in ids): continue
     for b in f.iter_batches(batch_size=16):
